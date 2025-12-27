@@ -1,0 +1,109 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper function to check if user is authenticated
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    // Helper function to get user data
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    
+    // Helper function to check if user is admin
+    function isAdmin() {
+      return isSignedIn() && getUserData().role == 'Admin';
+    }
+    
+    // Helper function to check if user is staff
+    function isStaff() {
+      return isSignedIn() && getUserData().role == 'Staff';
+    }
+    
+    // Helper function to check if user is active
+    function isActive() {
+      return isSignedIn() && getUserData().isActive == true;
+    }
+    
+    // Users collection
+    match /users/{userId} {
+      // Users can read their own data
+      // Admins can read all users
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      
+      // Users can create their own document during registration
+      allow create: if isSignedIn() && request.auth.uid == userId;
+      
+      // Users can update their own profile (limited fields)
+      // Admins can update any user
+      allow update: if isSignedIn() && (
+        (request.auth.uid == userId && 
+         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'isActive'])) ||
+        isAdmin()
+      );
+      
+      // Only admins can delete users
+      allow delete: if isAdmin();
+    }
+    
+    // Violation categories collection
+    match /violation_categories/{categoryId} {
+      // Everyone authenticated can read categories
+      allow read: if isSignedIn();
+      
+      // Only admins can create/update/delete categories
+      allow write: if isAdmin();
+    }
+    
+    // Reports collection
+    match /reports/{reportId} {
+      // Users can read their own reports
+      // Staff can read reports assigned to them
+      // Admins can read all reports
+      allow read: if isSignedIn() && isActive() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.assignedStaffId == request.auth.uid ||
+        isAdmin()
+      );
+      
+      // Only authenticated active users can create reports
+      allow create: if isSignedIn() && isActive() && 
+                       request.resource.data.userId == request.auth.uid;
+      
+      // Users can update their own reports (limited fields like rating)
+      // Staff can update assigned reports (status, notes)
+      // Admins can update any report
+      allow update: if isSignedIn() && isActive() && (
+        (resource.data.userId == request.auth.uid && 
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(['satisfactionScore', 'satisfactionComment'])) ||
+        (resource.data.assignedStaffId == request.auth.uid && isStaff()) ||
+        isAdmin()
+      );
+      
+      // Only admins can delete reports
+      allow delete: if isAdmin();
+    }
+    
+    // Report actions collection
+    match /report_actions/{actionId} {
+      // Users can read actions for their reports
+      // Staff can read actions for assigned reports
+      // Admins can read all actions
+      allow read: if isSignedIn() && isActive() && (
+        get(/databases/$(database)/documents/reports/$(resource.data.reportId)).data.userId == request.auth.uid ||
+        get(/databases/$(database)/documents/reports/$(resource.data.reportId)).data.assignedStaffId == request.auth.uid ||
+        isAdmin()
+      );
+      
+      // Any authenticated active user can create action logs
+      allow create: if isSignedIn() && isActive();
+      
+      // No one can update or delete action logs (audit trail)
+      allow update, delete: if false;
+    }
+  }
+}
+

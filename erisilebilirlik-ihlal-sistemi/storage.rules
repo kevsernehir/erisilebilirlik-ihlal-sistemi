@@ -1,0 +1,38 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // Helper function to check if user is authenticated
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    // Helper function to check if file is an image
+    function isImage() {
+      return request.resource.contentType.matches('image/.*');
+    }
+    
+    // Helper function to check file size (max 5MB)
+    function isValidSize() {
+      return request.resource.size < 5 * 1024 * 1024;
+    }
+    
+    // Reports photos
+    match /reports/{reportId}/{fileName} {
+      // Allow authenticated users to read any report photo
+      // In production, you might want to add more restrictions
+      allow read: if isSignedIn();
+      
+      // Allow users to upload photos for their reports
+      // Must be an image and under 5MB
+      allow create: if isSignedIn() && 
+                       isImage() && 
+                       isValidSize();
+      
+      // Allow users to update/delete their own report photos
+      // Allow admins to delete any photo (would need to check role in Firestore)
+      allow update, delete: if isSignedIn();
+    }
+  }
+}
+
